@@ -414,96 +414,47 @@ class NDArrayType(AsdfType):
 
     @classmethod
     def to_tree(cls, data, ctx):
-        # The ndarray-1.0.0 schema does not permit 0 valued strides.
-        # Perhaps we'll want to allow this someday, to efficiently
-        # represent an array of all the same value.
-        if any(stride == 0 for stride in data.strides):
-            data = np.ascontiguousarray(data)
-
-        # The view computations that follow assume that the base array
-        # is contiguous.  If not, we need to make a copy to avoid
-        # writing a nonsense view.
-        base = util.get_array_base(data)
-        if not base.flags.contiguous:
-            data = np.ascontiguousarray(data)
-            base = util.get_array_base(data)
-
-        shape = data.shape
-
-        block = ctx.blocks.find_or_create_block_for_array(data, ctx)
-
-        if block.array_storage == "fits":
-            # Views over arrays stored in FITS files have some idiosyncracies.
-            # astropy.io.fits always writes arrays C-contiguous with big-endian
-            # byte order, whereas asdf preserves the "contiguousity" and byte order
-            # of the base array.
-            if (
-                block.data.shape != data.shape
-                or block.data.dtype != data.dtype
-                or block.data.ctypes.data != data.ctypes.data
-                or block.data.strides != data.strides
-            ):
-                raise ValueError(
-                    "ASDF has only limited support for serializing views over arrays stored "
-                    "in FITS HDUs.  This error likely means that a slice of such an array "
-                    "was found in the ASDF tree.  The slice can be decoupled from the FITS "
-                    "array by calling copy() before assigning it to the tree."
-                )
-
-            offset = 0
-            strides = None
-            dtype, byteorder = numpy_dtype_to_asdf_datatype(
-                data.dtype,
-                include_byteorder=(block.array_storage != "inline"),
-                override_byteorder="big",
-            )
-        else:
-            # Compute the offset relative to the base array and not the
-            # block data, in case the block is compressed.
-            offset = data.ctypes.data - base.ctypes.data
-
-            if data.flags.c_contiguous:
-                strides = None
-            else:
-                strides = data.strides
-
-            dtype, byteorder = numpy_dtype_to_asdf_datatype(
-                data.dtype,
-                include_byteorder=(block.array_storage != "inline"),
-            )
-
-        result = {}
-
-        result["shape"] = list(shape)
-        if block.array_storage == "streamed":
-            result["shape"][0] = "*"
-
-        if block.array_storage == "inline":
-            listdata = numpy_array_to_list(data)
-            result["data"] = listdata
-            result["datatype"] = dtype
-        else:
-            result["shape"] = list(shape)
-            if block.array_storage == "streamed":
-                result["shape"][0] = "*"
-
-            result["source"] = ctx.blocks.get_source(block)
-            result["datatype"] = dtype
-            result["byteorder"] = byteorder
-
-            if offset > 0:
-                result["offset"] = offset
-
-            if strides is not None:
-                result["strides"] = list(strides)
-
+        # Handle masked arrays
         if isinstance(data, ma.MaskedArray):
-            if np.any(data.mask):
-                if block.array_storage == "inline":
-                    ctx.blocks.set_array_storage(ctx.blocks[data.mask], "inline")
-                result["mask"] = data.mask
-
-        return result
+            mask = data.mask
+            data_array = data.data
+        else:
+            mask = None
+            data_array = data
+    
+        # Convert numpy dtype to ASDF datatype
+        asdf_datatype, byteorder = numpy_dtype_to_asdf_datatype(data_array.dtype)
+    
+        # Create the tree node
+        node = {
+            'shape': list(data_array.shape),
+            'datatype': asdf_datatype,
+            'byteorder': byteorder
+        }
+    
+        # Add source - this will be handled by the block management system
+        # For now, we'll use the array itself as the source
+        block = ctx.blocks.find_or_create_block_for_array(data_array, ctx)
+        if block.array_storage == 'inline':
+            # For inline storage, convert array to list format
+            node['data'] = numpy_array_to_list(data_array)
+        else:
+            # For block storage, reference the block
+            node['source'] = block.source
+            if hasattr(data_array, 'strides') and data_array.strides is not None:
+                # Only include strides if they're non-standard
+                expected_strides = tuple(np.arange(data_array.ndim)[::-1])
+                if data_array.strides != expected_strides:
+                    node['strides'] = list(data_array.strides)
+    
+        # Add mask if present
+        if mask is not None:
+            if np.isscalar(mask):
+                node['mask'] = mask
+            else:
+                node['mask'] = mask
+    
+        return node
 
     @classmethod
     def _assert_equality(cls, old, new, func):
