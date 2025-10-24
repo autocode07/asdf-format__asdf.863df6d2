@@ -657,9 +657,6 @@ class RandomAccessFile(GenericFile):
     The base class of file types that support random access.
     """
 
-    def seekable(self):
-        return True
-
     def reader_until(
         self, delimiter, readahead_bytes, delimiter_name=None, include=True, initial_content=b"", exception=True
     ):
