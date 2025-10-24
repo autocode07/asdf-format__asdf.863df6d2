@@ -464,16 +464,24 @@ class AsdfFile:
         """
         Close the file handles associated with the `asdf.AsdfFile`.
         """
-        if self._fd and not self._closed:
-            # This is ok to always do because GenericFile knows
-            # whether it "owns" the file and should close it.
+        if self._closed:
+            return
+    
+        # Close all external ASDF files
+        for external_asdf in self._external_asdf_by_uri.values():
+            if external_asdf is not self:  # Don't close ourselves recursively
+                external_asdf.close()
+    
+        # Clear the external files cache
+        self._external_asdf_by_uri.clear()
+    
+        # Close the main file descriptor if it exists
+        if self._fd is not None:
             self._fd.close()
             self._fd = None
-            self._closed = True
-        for external in self._external_asdf_by_uri.values():
-            external.close()
-        self._external_asdf_by_uri.clear()
-        self._blocks.close()
+    
+        # Mark as closed
+        self._closed = True
 
     def copy(self):
         return self.__class__(
