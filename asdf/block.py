@@ -1183,9 +1183,11 @@ class Block:
 
         if data is not None:
             if self.output_compression:
+                if used_size != data_size:
+                    raise RuntimeError(f"Block used size {used_size} is not equal to the data size {data_size}")
+                fd.write_array(data)
+            else:
                 if not fd.seekable():
-                    fd.write(buff.getvalue())
-                else:
                     # If the file is seekable, we write the
                     # compressed data directly to it, then go back
                     # and write the resulting size in the block
@@ -1197,10 +1199,8 @@ class Block:
                     fd.seek(self.offset + 6)
                     self._header.update(fd, allocated_size=self.allocated, used_size=self._size)
                     fd.seek(end)
-            else:
-                if used_size != data_size:
-                    raise RuntimeError(f"Block used size {used_size} is not equal to the data size {data_size}")
-                fd.write_array(data)
+                else:
+                    fd.write(buff.getvalue())
 
     @property
     def data(self):
